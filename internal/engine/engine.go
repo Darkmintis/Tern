@@ -46,10 +46,11 @@ type Options struct {
 
 // Engine runs lanes against adapters and shared core services.
 type Engine struct {
-	Registry *adapter.Registry
-	Signing  *signing.Manager
-	CertSync *signing.CertSync
-	Upload   *upload.Client
+	Registry   *adapter.Registry
+	Signing    *signing.Manager
+	CertSync   *signing.CertSync
+	Upload     *upload.Client
+	lastGitTag string // set by tag step; copied into history on upload/ship
 }
 
 func New(reg *adapter.Registry) *Engine {
@@ -336,9 +337,13 @@ func (e *Engine) runStep(
 		err = berr
 		msg = res.Message
 	case config.StepTag:
-		msg, err = runGitTag(root, step.TagPrefix, opts.DryRun)
+		var tag string
+		tag, msg, err = runGitTag(root, step.TagPrefix, opts.DryRun)
+		if err == nil && tag != "" {
+			e.lastGitTag = tag
+		}
 	case config.StepCommit:
-		msg, err = runGitCommit(root, step.CommitMsg, false, opts.DryRun)
+		msg, err = runGitCommit(root, step.CommitMsg, step.CommitAll, opts.DryRun)
 	case config.StepSyncCerts:
 		if !opts.DryRun && (e.CertSync == nil || e.CertSync.Backend == nil) {
 			err = ternerrors.NewHint(ternerrors.ClassSign,
@@ -408,7 +413,7 @@ func shortHash(s string) string {
 	return s
 }
 
-func (e *Engine) recordRelease(root, laneName string, step config.Step, artPath string, artSHA string) {
+func (e *Engine) recordRelease(root, laneName string, step config.Step, artPath string, artSHA string, em *output.Emitter) {
 	if step.Kind != config.StepUpload && step.Kind != config.StepShip {
 		return
 	}
@@ -432,10 +437,16 @@ func (e *Engine) recordRelease(root, laneName string, step config.Step, artPath 
 		ArtifactPath: artPath,
 		ArtifactSHA:  artSHA,
 		ReleasedAt:   time.Now().UTC(),
+		GitTag:       e.lastGitTag,
 		Lane:         laneName,
 		Rollout:      step.Rollout,
 	}
-	_ = history.Append(root, rec)
+	if aerr := history.Append(root, rec); aerr != nil && em != nil {
+		em.Emit(output.Event{
+			Type: "history", Status: "warn",
+			Message: "could not write .tern/history.json: " + aerr.Error(),
+		})
+	}
 }
 
 // errorEvent builds an error event with verbose detail when enabled.

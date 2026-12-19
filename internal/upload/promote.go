@@ -5,10 +5,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/darkmintis/Tern/internal/config"
 	ternerrors "github.com/darkmintis/Tern/internal/errors"
+	"github.com/darkmintis/Tern/internal/history"
 	"github.com/darkmintis/Tern/internal/output"
 	"github.com/darkmintis/Tern/internal/projectmeta"
 	"github.com/darkmintis/Tern/internal/upload/asc"
@@ -220,6 +223,7 @@ func (c *Client) promotePlay(ctx context.Context, opts PromoteOpts, srcTrack, tg
 			em.Emit(output.Event{Type: "promote_end", Status: "error", Message: perr.Error()})
 			return perr
 		}
+		recordPromoteHistory(opts, config.PlatformAndroid, "play_store", tgtTrack, rel.VersionCode, plan.Version, srcTrack, em)
 		em.Emit(output.Event{Type: "promote_end", Status: "ok", Message: msg})
 		return nil
 	}
@@ -293,6 +297,8 @@ func (c *Client) promoteASC(ctx context.Context, opts PromoteOpts, srcTrack, tgt
 			em.Emit(output.Event{Type: "promote_end", Status: "error", Message: perr.Error()})
 			return perr
 		}
+		vc, _ := strconv.ParseInt(strings.TrimSpace(build.BuildNumber), 10, 64)
+		recordPromoteHistory(opts, config.PlatformIOS, "app_store", tgtTrack, vc, version, srcTrack, em)
 		em.Emit(output.Event{Type: "promote_end", Status: "ok", Message: msg})
 		return nil
 	}
@@ -331,6 +337,79 @@ func marketingPart(version string) string {
 		return version[:i]
 	}
 	return version
+}
+
+// recordPromoteHistory appends a target-track row so tern status/history reflect promotes.
+func recordPromoteHistory(opts PromoteOpts, platform config.Platform, target, track string, versionCode int64, versionHint, sourceTrack string, em *output.Emitter) {
+	root := strings.TrimSpace(opts.ProjectRoot)
+	if root == "" || opts.DryRun {
+		return
+	}
+	version, build, prev := promoteHistoryIdentity(root, platform, sourceTrack, versionCode, versionHint)
+	rec := history.Record{
+		Version:    version,
+		Build:      build,
+		Platform:   platform,
+		Target:     target,
+		Track:      track,
+		ReleasedAt: time.Now().UTC(),
+		Lane:       "promote",
+		Rollout:    opts.Rollout,
+	}
+	if prev != nil {
+		rec.ArtifactPath = prev.ArtifactPath
+		rec.ArtifactSHA = prev.ArtifactSHA
+	}
+	if err := history.Append(root, rec); err != nil && em != nil {
+		em.Emit(output.Event{
+			Type: "history", Status: "warn",
+			Message: "could not write .tern/history.json: " + err.Error(),
+		})
+	}
+}
+
+// promoteHistoryIdentity chooses the promoted release's version/build. The
+// source-track history row (recorded by the upload/ship that created the
+// release) wins over the current pubspec, which may already have moved on.
+// `prev` is the matching source row, if any, for artifact provenance.
+func promoteHistoryIdentity(root string, platform config.Platform, sourceTrack string, versionCode int64, versionHint string) (version string, build int, prev *history.Record) {
+	build = int(versionCode)
+	if p, err := history.LastForTrackOnPlatform(root, platform, sourceTrack); err == nil && p != nil {
+		prev = p
+		if v := strings.TrimSpace(p.Version); v != "" {
+			version = v
+		}
+		if build <= 0 && p.Build > 0 {
+			build = p.Build
+		}
+	}
+	if version == "" {
+		version = promotedVersionFromHint(versionHint)
+	}
+	if version == "" {
+		if lv, err := projectmeta.FlutterLocalVersion(root); err == nil {
+			version = strings.TrimSpace(lv.Marketing)
+		}
+	}
+	if version == "" {
+		version = fmt.Sprintf("%d", build)
+	}
+	return version, build, prev
+}
+
+// promotedVersionFromHint extracts a marketing version (X.Y.Z) from a release
+// name or version hint such as "1.2.3 (42)" / "1.2.3+42". Non-version hints
+// (e.g. custom release titles) return "" so callers fall back to history.
+func promotedVersionFromHint(hint string) string {
+	v := strings.TrimSpace(hint)
+	if i := strings.Index(v, " ("); i > 0 {
+		v = strings.TrimSpace(v[:i])
+	}
+	v = marketingPart(v)
+	if v == "" || v[0] < '0' || v[0] > '9' {
+		return ""
+	}
+	return v
 }
 
 // normalizeStage canonicalizes user-facing stage names.

@@ -58,4 +58,4 @@ If a request doesn't fit **"build / sign / publish for Android / iOS,"** it does
 
 ## Skill copy
 
-A Cursor/Claude skill mirroring this file lives at `.claude/skills/tern-maintainer/SKILL.md`. Keep them consistent when updating architecture rules.
+An Agent Skill mirroring this file lives at `.agents/skills/tern-maintainer/SKILL.md` — the cross-client convention (agentskills.io), so any Agent Skills–aware tool can load it. Keep them consistent when updating architecture rules.

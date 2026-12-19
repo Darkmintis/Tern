@@ -54,6 +54,7 @@ lane release:
   sign android with keystore env:ANDROID_KEYSTORE
   build android release
   upload android to play_store track:internal
+  commit message:"release: v$version"
   tag git prefix:v
 ```
 

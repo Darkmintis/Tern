@@ -102,3 +102,19 @@ func LastForTrack(projectRoot, track string) (*Record, error) {
 	}
 	return nil, nil
 }
+
+// LastForTrackOnPlatform returns the most recent release for a platform and
+// track. Track names are not globally unique across platforms (e.g. a custom
+// Play track and an iOS stage), so callers that must not cross platforms use this.
+func LastForTrackOnPlatform(projectRoot string, platform config.Platform, track string) (*Record, error) {
+	h, err := Load(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(h.Releases) - 1; i >= 0; i-- {
+		if h.Releases[i].Platform == platform && h.Releases[i].Track == track {
+			return &h.Releases[i], nil
+		}
+	}
+	return nil, nil
+}

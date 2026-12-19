@@ -6,6 +6,8 @@ Secrets are **never** written into `Ternfile`. Reference them with `env:NAME` on
 
 Local tip: keep values in `.env` at the Flutter app root (`tern init` writes `.env.example`). Tern loads `.env` automatically; existing shell/CI variables are not overwritten.
 
+Relative paths in `.env` (e.g. `secrets/play.json`) are resolved against the project root (`--dir` / CWD), not against wherever you launched the shell from.
+
 ## Android / Play
 
 | Variable | Required for | Description |
