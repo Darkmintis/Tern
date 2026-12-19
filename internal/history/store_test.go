@@ -79,6 +79,33 @@ func TestLastForTrackEmpty(t *testing.T) {
 	}
 }
 
+func TestLastForTrackOnPlatform(t *testing.T) {
+	dir := t.TempDir()
+	_ = Append(dir, Record{Version: "9.9.9", Build: 99, Platform: config.PlatformIOS, Track: "internal"})
+	_ = Append(dir, Record{Version: "1.0.0", Build: 1, Platform: config.PlatformAndroid, Track: "internal"})
+	_ = Append(dir, Record{Version: "1.1.0", Build: 2, Platform: config.PlatformAndroid, Track: "production"})
+	_ = Append(dir, Record{Version: "1.2.0", Build: 3, Platform: config.PlatformAndroid, Track: "internal"})
+
+	last, err := LastForTrackOnPlatform(dir, config.PlatformAndroid, "internal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last == nil || last.Version != "1.2.0" || last.Platform != config.PlatformAndroid {
+		t.Fatalf("got %+v", last)
+	}
+	ios, err := LastForTrackOnPlatform(dir, config.PlatformIOS, "internal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ios == nil || ios.Version != "9.9.9" {
+		t.Fatalf("ios got %+v", ios)
+	}
+	missing, err := LastForTrackOnPlatform(dir, config.PlatformIOS, "testflight")
+	if err != nil || missing != nil {
+		t.Fatalf("missing got %+v err=%v", missing, err)
+	}
+}
+
 func TestLoadNonExistent(t *testing.T) {
 	dir := t.TempDir()
 	h, err := Load(dir)

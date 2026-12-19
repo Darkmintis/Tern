@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/darkmintis/Tern/internal/config"
 	ternerrors "github.com/darkmintis/Tern/internal/errors"
 	"github.com/darkmintis/Tern/internal/history"
 	"github.com/darkmintis/Tern/internal/output"
@@ -161,6 +162,77 @@ func TestPromoteAndroidSuccess(t *testing.T) {
 	rec, herr := history.LastForTrack(dir, "production")
 	if herr != nil || rec == nil || rec.Version != "1.2.3" || rec.Build != 42 || rec.Lane != "promote" {
 		t.Fatalf("history=%+v err=%v", rec, herr)
+	}
+}
+
+func TestPromoteAndroidHistoryUsesSourceReleaseVersion(t *testing.T) {
+	fp := &promoteFakePlay{}
+	fp.lookupFn = func(req play.LookupRequest) (play.SourceRelease, error) {
+		if req.Track == "production" {
+			return play.SourceRelease{Track: "production", Eligible: false}, nil
+		}
+		return play.SourceRelease{Track: "internal", VersionCode: 41, Status: "completed", Name: "1.2.2 (41)", Eligible: true}, nil
+	}
+	dir := t.TempDir()
+	// The project pubspec has already moved on to the next version.
+	if err := os.WriteFile(filepath.Join(dir, "pubspec.yaml"), []byte("name: app\nversion: 2.0.0+9\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// An iOS row with a colliding track name must not be used for an Android promote.
+	_ = history.Append(dir, history.Record{Version: "9.9.9", Build: 99, Platform: config.PlatformIOS, Track: "internal"})
+	// The release actually uploaded to the Android source track was 1.2.2 (build 41).
+	_ = history.Append(dir, history.Record{
+		Version: "1.2.2", Build: 41, Platform: config.PlatformAndroid, Track: "internal",
+		ArtifactPath: "/tmp/release-1.2.2.aab", ArtifactSHA: "abc123",
+	})
+
+	err := androidPromoteClient(fp).Promote(context.Background(), upload.PromoteOpts{
+		ProjectRoot: dir, Source: "internal", Target: "production", PackageName: "com.example.app",
+		Emitter: &output.Emitter{Mode: output.ModeJSON, Out: &bytes.Buffer{}},
+		Confirm: func(upload.PromotePlan) (bool, error) { return true, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, herr := history.LastForTrackOnPlatform(dir, config.PlatformAndroid, "production")
+	if herr != nil || rec == nil {
+		t.Fatalf("history=%+v err=%v", rec, herr)
+	}
+	if rec.Version != "1.2.2" || rec.Build != 41 || rec.Lane != "promote" {
+		t.Fatalf("promoted history must reflect the released build, got %+v", rec)
+	}
+	if rec.ArtifactPath != "/tmp/release-1.2.2.aab" || rec.ArtifactSHA != "abc123" {
+		t.Fatalf("artifact provenance not copied from platform-matching source row: %+v", rec)
+	}
+}
+
+func TestPromoteAndroidHistoryFallsBackToNameHint(t *testing.T) {
+	fp := &promoteFakePlay{}
+	fp.lookupFn = func(req play.LookupRequest) (play.SourceRelease, error) {
+		if req.Track == "production" {
+			return play.SourceRelease{Track: "production", Eligible: false}, nil
+		}
+		return play.SourceRelease{Track: "internal", VersionCode: 42, Status: "completed", Name: "1.2.3 (42)", Eligible: true}, nil
+	}
+	dir := t.TempDir()
+	// Current pubspec is ahead; with no source history row the release name is the only clue.
+	if err := os.WriteFile(filepath.Join(dir, "pubspec.yaml"), []byte("name: app\nversion: 9.0.0+90\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := androidPromoteClient(fp).Promote(context.Background(), upload.PromoteOpts{
+		ProjectRoot: dir, Source: "internal", Target: "production", PackageName: "com.example.app",
+		Emitter: &output.Emitter{Mode: output.ModeJSON, Out: &bytes.Buffer{}},
+		Confirm: func(upload.PromotePlan) (bool, error) { return true, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, herr := history.LastForTrackOnPlatform(dir, config.PlatformAndroid, "production")
+	if herr != nil || rec == nil {
+		t.Fatalf("history=%+v err=%v", rec, herr)
+	}
+	if rec.Version != "1.2.3" || rec.Build != 42 {
+		t.Fatalf("history should use the promoted release name/build, not current pubspec: %+v", rec)
 	}
 }
 
