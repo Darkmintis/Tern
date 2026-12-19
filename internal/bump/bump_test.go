@@ -120,3 +120,92 @@ func TestTagName(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func writeGradleKts(t *testing.T, body string) (dir, path string) {
+	t.Helper()
+	dir = t.TempDir()
+	android := filepath.Join(dir, "android", "app")
+	if err := os.MkdirAll(android, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path = filepath.Join(android, "build.gradle.kts")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir, path
+}
+
+func TestBumpGradleKtsRefusesMultipleVersionNames(t *testing.T) {
+	dir, path := writeGradleKts(t, `android {
+    defaultConfig {
+        versionCode = 7
+        versionName = "1.2.3"
+    }
+    productFlavors {
+        create("free") {
+            versionCode = 70
+            versionName = "1.2.3"
+        }
+    }
+}
+`)
+	_, err := bump.BumpVersion(dir, config.BumpPatch, false)
+	if err == nil || !strings.Contains(err.Error(), "multiple versionName") {
+		t.Fatalf("got %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `versionName = "1.2.3"`) || !strings.Contains(string(data), "versionCode = 70") {
+		t.Fatalf("file must be unchanged on refusal: %s", data)
+	}
+}
+
+func TestBumpGradleKtsRefusesMultipleVersionCodes(t *testing.T) {
+	dir, _ := writeGradleKts(t, `android {
+    defaultConfig {
+        versionCode = 7
+        versionName = "1.2.3"
+    }
+    productFlavors {
+        create("free") { versionCode = 70 }
+    }
+}
+`)
+	_, err := bump.BumpVersion(dir, config.BumpPatch, false)
+	if err == nil || !strings.Contains(err.Error(), "multiple versionCode") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestBumpGradleKtsRejectsNonSemverName(t *testing.T) {
+	dir, _ := writeGradleKts(t, `android {
+    defaultConfig {
+        versionCode = 7
+        versionName = "1.2.3-beta"
+    }
+}
+`)
+	_, err := bump.BumpVersion(dir, config.BumpPatch, false)
+	if err == nil || !strings.Contains(err.Error(), "unsupported versionName") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestBumpGradleKtsHandlesVersionCodeBeforeVersionName(t *testing.T) {
+	dir, path := writeGradleKts(t, `android {
+    defaultConfig {
+        versionCode = 7
+        versionName = "1.2.3"
+        applicationId = "com.example.app"
+    }
+}
+`)
+	if _, err := bump.BumpVersion(dir, config.BumpMinor, false); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	body := string(data)
+	if !strings.Contains(body, "versionCode = 8") || !strings.Contains(body, `versionName = "1.3.0"`) ||
+		!strings.Contains(body, `applicationId = "com.example.app"`) {
+		t.Fatalf("got %s", body)
+	}
+}

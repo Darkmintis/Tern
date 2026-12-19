@@ -136,6 +136,7 @@ func bumpGradleVersionName(path string, level config.BumpLevel, dryRun bool) (Re
 var (
 	gradleKtsVersionNameRe = regexp.MustCompile(`versionName\s*=\s*"([^"]+)"`)
 	gradleKtsVersionCodeRe = regexp.MustCompile(`versionCode\s*=\s*(\d+)`)
+	gradleKtsVersionRe     = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)$`)
 )
 
 func bumpGradleKts(path string, level config.BumpLevel, dryRun bool) (Result, error) {
@@ -143,22 +144,46 @@ func bumpGradleKts(path string, level config.BumpLevel, dryRun bool) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	m := gradleKtsVersionNameRe.FindSubmatch(data)
+	// Flavor blocks may carry their own versionName/versionCode; refuse to
+	// rewrite more than one literal rather than silently clobbering flavors.
+	nameMatches := gradleKtsVersionNameRe.FindAllSubmatchIndex(data, -1)
+	if len(nameMatches) == 0 {
+		return Result{}, ternerrors.New(ternerrors.ClassConfig,
+			"no literal versionName in build.gradle.kts (template/flutter DSL versionName is not supported)")
+	}
+	if len(nameMatches) > 1 {
+		return Result{}, ternerrors.NewHint(ternerrors.ClassConfig,
+			"build.gradle.kts has multiple versionName literals; refusing to bump",
+			"bump the flavor versions manually or use Flutter's pubspec.yaml version")
+	}
+	nameMatch := nameMatches[0]
+	oldName := string(data[nameMatch[2]:nameMatch[3]])
+	m := gradleKtsVersionRe.FindStringSubmatch(oldName)
 	if m == nil {
-		return Result{}, ternerrors.New(ternerrors.ClassConfig, "no versionName in build.gradle.kts")
+		return Result{}, ternerrors.New(ternerrors.ClassConfig,
+			"unsupported versionName "+strconv.Quote(oldName)+" (expected X.Y.Z)")
 	}
-	oldName := string(m[1])
-	parts := strings.Split(oldName, ".")
-	for len(parts) < 3 {
-		parts = append(parts, "0")
-	}
-	nums := make([]int, 3)
+	nums := [3]int{}
 	for i := 0; i < 3; i++ {
-		nums[i], _ = strconv.Atoi(parts[i])
+		n, perr := strconv.Atoi(m[i+1])
+		if perr != nil {
+			return Result{}, ternerrors.Wrap(ternerrors.ClassConfig, "versionName "+oldName, perr)
+		}
+		nums[i] = n
 	}
+	codeMatches := gradleKtsVersionCodeRe.FindAllSubmatchIndex(data, -1)
+	if len(codeMatches) > 1 {
+		return Result{}, ternerrors.NewHint(ternerrors.ClassConfig,
+			"build.gradle.kts has multiple versionCode literals; refusing to bump",
+			"bump the flavor versions manually or use Flutter's pubspec.yaml version")
+	}
+	hasCode := len(codeMatches) == 1
 	code := 0
-	if cm := gradleKtsVersionCodeRe.FindSubmatch(data); cm != nil {
-		code, _ = strconv.Atoi(string(cm[1]))
+	if hasCode {
+		code, err = strconv.Atoi(string(data[codeMatches[0][2]:codeMatches[0][3]]))
+		if err != nil {
+			return Result{}, ternerrors.Wrap(ternerrors.ClassConfig, "build.gradle.kts versionCode", err)
+		}
 	}
 	switch level {
 	case config.BumpMajor:
@@ -180,10 +205,27 @@ func bumpGradleKts(path string, level config.BumpLevel, dryRun bool) (Result, er
 	if dryRun {
 		return Result{File: path, Old: oldName, New: newName, Message: "dry-run: " + msg}, nil
 	}
-	updated := gradleKtsVersionNameRe.ReplaceAll(data, []byte(fmt.Sprintf(`versionName = "%s"`, newName)))
-	if gradleKtsVersionCodeRe.Match(updated) {
-		updated = gradleKtsVersionCodeRe.ReplaceAll(updated, []byte(fmt.Sprintf("versionCode = %d", code)))
+	// Apply only the matched literal spans (later span first so earlier offsets
+	// stay valid); never ReplaceAll.
+	type edit struct {
+		start, end int
+		repl       string
+	}
+	edits := []edit{{nameMatch[0], nameMatch[1], fmt.Sprintf(`versionName = "%s"`, newName)}}
+	if hasCode {
+		edits = append(edits, edit{codeMatches[0][0], codeMatches[0][1], fmt.Sprintf("versionCode = %d", code)})
 		msg += fmt.Sprintf("; versionCode -> %d", code)
+	}
+	if len(edits) == 2 && edits[0].start < edits[1].start {
+		edits[0], edits[1] = edits[1], edits[0]
+	}
+	updated := data
+	for _, ed := range edits {
+		next := make([]byte, 0, len(updated)-(ed.end-ed.start)+len(ed.repl))
+		next = append(next, updated[:ed.start]...)
+		next = append(next, ed.repl...)
+		next = append(next, updated[ed.end:]...)
+		updated = next
 	}
 	if err := os.WriteFile(path, updated, 0o644); err != nil {
 		return Result{}, err
