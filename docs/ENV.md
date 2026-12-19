@@ -18,8 +18,6 @@ Relative paths in `.env` (e.g. `secrets/play.json`) are resolved against the pro
 | `ANDROID_KEY_PASSWORD` | `sign android` | Key password |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `upload … play_store` | Path to Play Console service-account JSON |
 | `ANDROID_PACKAGE_NAME` | optional | Override package id if Gradle detection fails |
-| `CERT_REPO` | `sync_certs` | Git URL for signing-material repo |
-| `TERN_CERT_SYNC` | `sync_certs` | Set to `git` to enable git-based cert sync (with `CERT_REPO`) |
 
 ## iOS / TestFlight
 

@@ -345,17 +345,10 @@ func (e *Engine) runStep(
 	case config.StepCommit:
 		msg, err = runGitCommit(root, step.CommitMsg, step.CommitAll, opts.DryRun)
 	case config.StepSyncCerts:
-		if e.CertSync == nil {
-			e.CertSync = &signing.CertSync{}
-		}
-		// Opt-in: set TERN_CERT_SYNC=git and CERT_REPO to enable git pull/push.
-		if e.CertSync.Backend == nil && strings.EqualFold(strings.TrimSpace(os.Getenv("TERN_CERT_SYNC")), "git") {
-			e.CertSync.Backend = signing.DefaultCertSyncBackend()
-		}
-		if !opts.DryRun && e.CertSync.Backend == nil {
+		if !opts.DryRun && (e.CertSync == nil || e.CertSync.Backend == nil) {
 			err = ternerrors.NewHint(ternerrors.ClassSign,
-				"sync_certs requires TERN_CERT_SYNC=git and CERT_REPO",
-				"export TERN_CERT_SYNC=git and CERT_REPO=<git-url> for git-based cert sync, or remove sync_certs until age-encrypted sync ships")
+				"sync_certs is not available in v0",
+				"remove the sync_certs step from your Ternfile; encrypted cert sync ships in a later release")
 			break
 		}
 		msg, err = e.CertSync.Sync(ctx, signing.SyncOptions{
