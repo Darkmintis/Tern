@@ -255,7 +255,18 @@ func parseCommit(parts []string) (Step, error) {
 			msg = strings.Trim(msg, "\"'")
 		case strings.HasPrefix(extra, "all:"):
 			v := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(extra, "all:")))
-			all = v == "true" || v == "1" || v == "yes"
+			switch v {
+			case "true", "1", "yes":
+				all = true
+			case "false", "0", "no":
+				all = false
+			default:
+				return Step{}, ternerrors.New(ternerrors.ClassConfig,
+					fmt.Sprintf("commit all: expects true or false, got %q", v))
+			}
+		default:
+			return Step{}, ternerrors.New(ternerrors.ClassConfig,
+				fmt.Sprintf("unknown commit option %q", extra))
 		}
 	}
 	return Step{Kind: StepCommit, CommitMsg: msg, CommitAll: all}, nil

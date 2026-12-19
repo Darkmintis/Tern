@@ -123,6 +123,21 @@ upload android to play_store track:production rollout:10
 # or: tern ship last --to play_store --track production --rollout 10 --yes
 ```
 
+## 10. Commit & tag
+
+`bump` edits `pubspec.yaml`; it does not commit. When you want git to follow the release, add `commit` before `tag`:
+
+```text
+  commit message:"release: v$version"           # stages pubspec.yaml only
+  commit message:"release: v$version" all:true  # stages all changes (git add -A)
+  tag git prefix:v
+```
+
+- `$version` expands to the current pubspec version; the tag prefix is `v` by default.
+- `all:true` runs `git add -A` first — review the working tree; secrets such as `android/key.properties` must stay gitignored.
+- Keep `commit` before `tag` so the tag points at the release commit.
+- `tern commit` and `tern tag` do the same for the current pubspec version (`tern commit --all`, `tern tag --prefix v`).
+
 ## Next
 
 - Setup (simple): [setup.md](setup.md)  

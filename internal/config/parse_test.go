@@ -236,3 +236,20 @@ lanes:
 		t.Fatalf("got %+v", s)
 	}
 }
+
+func TestParseDSL_CommitOptionsStrict(t *testing.T) {
+	for _, line := range []string{
+		`commit all:maybe`,
+		`commit message:"release: v$version" all:ture`,
+		`commit message:"release: v$version" bogus:y`,
+	} {
+		if _, err := config.ParseDSL("lane t:\n  " + line + "\n"); err == nil {
+			t.Fatalf("expected error for %q", line)
+		}
+	}
+	for _, line := range []string{`commit all:false`, `commit all:true`, `commit all:1`, `commit all:no`} {
+		if _, err := config.ParseDSL("lane t:\n  " + line + "\n"); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+	}
+}
