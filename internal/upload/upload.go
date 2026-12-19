@@ -132,13 +132,17 @@ func (c *Client) Upload(ctx context.Context, opts Options) (string, error) {
 			_ = writeIOSReleaseMeta(root, *rel)
 		}
 		if opts.Target == "app_store" && strings.TrimSpace(rel.Notes) != "" {
-			bundle, _ := projectmeta.IOSBundleID(root)
-			if werr := c.ASC.SetWhatsNew(ctx, asc.WhatsNewRequest{
-				BundleID:       bundle,
-				ReleaseVersion: rel.Marketing,
-				Locale:         rel.NotesLocale,
-				Text:           rel.Notes,
-			}); werr != nil {
+			bundle, berr := projectmeta.IOSBundleID(root)
+			werr := berr
+			if berr == nil {
+				werr = c.ASC.SetWhatsNew(ctx, asc.WhatsNewRequest{
+					BundleID:       bundle,
+					ReleaseVersion: rel.Marketing,
+					Locale:         rel.NotesLocale,
+					Text:           rel.Notes,
+				})
+			}
+			if werr != nil {
 				msg += " (What's New API: " + werr.Error() + "; also saved under .tern/artifacts/ios-release-meta.txt)"
 			} else {
 				msg += " (What's New set via App Store Connect API)"

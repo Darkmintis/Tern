@@ -69,3 +69,46 @@ func TestSetWhatsNewRequiresAppOrBundle(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestSetWhatsNewRejectsMissingLocale(t *testing.T) {
+	writeTestKey(t)
+	var mu sync.Mutex
+	patched := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/apps":
+			_, _ = io.WriteString(w, `{"data":[{"id":"APP1","type":"apps"}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/appStoreVersions":
+			_, _ = io.WriteString(w, `{"data":[{"id":"ASV1","type":"appStoreVersions"}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/appStoreVersions/ASV1/appStoreVersionLocalizations":
+			_, _ = io.WriteString(w, `{"data":[{"id":"LOC1","type":"appStoreVersionLocalizations","attributes":{"locale":"en-US"}},{"id":"LOC2","type":"appStoreVersionLocalizations","attributes":{"locale":"fr-FR"}}]}`)
+		case r.Method == http.MethodPatch:
+			patched++
+			w.WriteHeader(204)
+		default:
+			w.WriteHeader(404)
+			_, _ = io.WriteString(w, r.Method+" "+r.URL.Path)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := APIClient{BaseURL: srv.URL, HTTPClient: srv.Client()}
+
+	err := c.SetWhatsNew(context.Background(), WhatsNewRequest{
+		AppID: "APP1", ReleaseVersion: "1.2.3", Locale: "de-DE", Text: "Fixes.",
+	})
+	if err == nil {
+		t.Fatal("expected error for missing localization locale")
+	}
+	for _, want := range []string{"de-DE", "en-US", "fr-FR"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error should mention %q: %v", want, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if patched != 0 {
+		t.Fatalf("must not patch another locale's What's New; patches=%d", patched)
+	}
+}

@@ -47,11 +47,10 @@ func (c APIClient) SetWhatsNew(ctx context.Context, req WhatsNewRequest) error {
 		}
 		appID = id
 	}
-	verID, locID, err := c.lookupVersionLocalization(ctx, appID, version, locale)
+	locID, err := c.lookupVersionLocalization(ctx, appID, version, locale)
 	if err != nil {
 		return err
 	}
-	_ = verID
 	body := map[string]any{
 		"data": map[string]any{
 			"type": "appStoreVersionLocalizations",
@@ -81,37 +80,49 @@ func (c APIClient) lookupAppID(ctx context.Context, bundleID string) (string, er
 	return env.Data[0].ID, nil
 }
 
-func (c APIClient) lookupVersionLocalization(ctx context.Context, appID, version, locale string) (versionID, localizationID string, err error) {
+// lookupVersionLocalization returns the localization id for locale. It never
+// falls back to another locale: patching the wrong language is worse than a
+// clear error telling the operator which localizations exist.
+func (c APIClient) lookupVersionLocalization(ctx context.Context, appID, version, locale string) (localizationID string, err error) {
 	q := url.Values{}
 	q.Set("filter[versionString]", version)
 	q.Set("filter[app]", appID)
 	raw, err := c.ascGet(ctx, "/appStoreVersions?"+q.Encode())
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	var env ascEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil || len(env.Data) == 0 {
-		return "", "", ternerrors.NewHint(ternerrors.ClassUpload,
+		return "", ternerrors.NewHint(ternerrors.ClassUpload,
 			fmt.Sprintf("asc: no App Store version %q for app %s", version, appID),
 			"create the version in App Store Connect or promote a TestFlight build first")
 	}
-	versionID = env.Data[0].ID
+	versionID := env.Data[0].ID
 	raw, err = c.ascGet(ctx, "/appStoreVersions/"+versionID+"/appStoreVersionLocalizations")
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return "", "", ternerrors.Wrap(ternerrors.ClassUpload, "asc: parse localizations", err)
+	var localizations ascEnvelope
+	if err := json.Unmarshal(raw, &localizations); err != nil {
+		return "", ternerrors.Wrap(ternerrors.ClassUpload, "asc: parse localizations", err)
 	}
-	want := strings.ToLower(locale)
-	for _, d := range env.Data {
+	var available []string
+	for _, d := range localizations.Data {
 		loc, _ := d.Attributes["locale"].(string)
-		if strings.EqualFold(loc, locale) || strings.ToLower(loc) == want {
-			return versionID, d.ID, nil
+		if strings.EqualFold(strings.TrimSpace(loc), locale) {
+			return d.ID, nil
+		}
+		if strings.TrimSpace(loc) != "" {
+			available = append(available, loc)
 		}
 	}
-	if len(env.Data) > 0 {
-		return versionID, env.Data[0].ID, nil
+	if len(available) == 0 {
+		return "", ternerrors.NewHint(ternerrors.ClassUpload,
+			"asc: no localizations for App Store version "+version,
+			"add a localization in App Store Connect before setting What's New")
 	}
-	return "", "", ternerrors.New(ternerrors.ClassUpload, "asc: no localizations for version "+version)
+	return "", ternerrors.NewHint(ternerrors.ClassUpload,
+		fmt.Sprintf("asc: no %s localization for App Store version %s (available: %s)",
+			locale, version, strings.Join(available, ", ")),
+		"add the localization in App Store Connect or set notes_locale to one of the available locales")
 }
